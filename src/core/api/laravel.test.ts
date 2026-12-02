@@ -134,6 +134,35 @@ describe('LaravelExamApi.downloadBundle', () => {
     expect(response.questions[1]?.inputHint).toBeNull();
   });
 
+  it('maps multiple-choice keys and matching specs, and ignores a hint it does not know', async () => {
+    const extra = [
+      {
+        question_id: 20, number: '3', kind: 'written', text: 'Pick', weight: 5, image_url: null, max_chars: null,
+        group_ref: null, part_label: null, input_hint: 'multiple_choice',
+        options: [{ option_id: 1, key: 'A', text: 'x' }, { option_id: 2, key: 'B', text: 'y' }], matching: null,
+      },
+      {
+        question_id: 21, number: '4', kind: 'written', text: 'Match', weight: 6, image_url: null, max_chars: null,
+        group_ref: null, part_label: null, input_hint: 'matching', options: [],
+        matching: { items: [{ key: '1', text: 'Heart' }], choices: [{ key: 'A', text: 'Pump' }] },
+      },
+      { question_id: 22, number: '5', kind: 'written', text: 'Fill', weight: 1, input_hint: 'fill_blank', options: [] },
+      { question_id: 23, number: '6', kind: 'written', text: 'Future', weight: 1, input_hint: 'hologram', options: [] },
+    ];
+    const { api } = apiReturning(bundleBody({ questions: [...QUESTIONS, ...extra] }));
+
+    const response = await api.downloadBundle('token', REQUEST);
+
+    expect(response.questions[2]?.inputHint).toBe('multiple_choice');
+    expect(response.questions[2]?.options[1]).toEqual({ optionId: 2, text: 'y', key: 'B' });
+    expect(response.questions[3]?.matching).toEqual({
+      items: [{ key: '1', text: 'Heart' }],
+      choices: [{ key: 'A', text: 'Pump' }],
+    });
+    expect(response.questions[4]?.inputHint).toBe('fill_blank');
+    expect(response.questions[5]?.inputHint).toBeNull();
+  });
+
   it('sends an idempotency key derived from the student and the exam', async () => {
     const { api, headers } = apiReturning(bundleBody());
 

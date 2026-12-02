@@ -288,7 +288,91 @@ function seedExams(): MockExam[] {
     media: [],
   };
 
-  return [physics, maths, biology, history];
+  // One of every question type the backend can send, so the whole input set can be tried
+  // (and tested) without a server: ids 71xx.
+  const types: MockExam = {
+    meta: {
+      examId: 94,
+      title: 'Question Types (Demo)',
+      subject: 'Biology',
+      subjectId: 15,
+      instructions: 'One question of every type: multiple choice, true/false, short answer, matching, fill in the blank and essay.',
+      date: new Date().toISOString().slice(0, 10),
+      minutes: 30,
+      questionCount: 6,
+      totalWeight: 30,
+    },
+    publishedDate: new Date().toISOString().slice(0, 10),
+    attachmentRules: { ...DEFAULT_RULES, enabled: false },
+    questions: [
+      question({
+        questionId: 7101,
+        number: '1',
+        weight: 5,
+        text: 'Which organelle produces most of the cell’s energy?',
+        inputHint: 'multiple_choice',
+        maxChars: null,
+        options: [
+          { optionId: 1, key: 'A', text: 'Nucleus' },
+          { optionId: 2, key: 'B', text: 'Mitochondria' },
+          { optionId: 3, key: 'C', text: 'Ribosome' },
+          { optionId: 4, key: 'D', text: 'Vacuole' },
+        ],
+      }),
+      question({
+        questionId: 7102,
+        number: '2',
+        weight: 5,
+        text: 'All living cells come from pre-existing cells.',
+        inputHint: 'boolean',
+      }),
+      question({
+        questionId: 7103,
+        number: '3',
+        weight: 5,
+        text: 'Name the pigment that makes plants green.',
+        inputHint: 'short_text',
+      }),
+      question({
+        questionId: 7104,
+        number: '4',
+        weight: 6,
+        text: 'Match each organ with its function.',
+        inputHint: 'matching',
+        maxChars: null,
+        matching: {
+          items: [
+            { key: '1', text: 'Heart' },
+            { key: '2', text: 'Lung' },
+            { key: '3', text: 'Brain' },
+          ],
+          choices: [
+            { key: 'A', text: 'Thinking' },
+            { key: 'B', text: 'Pumping blood' },
+            { key: 'C', text: 'Breathing' },
+          ],
+        },
+      }),
+      question({
+        questionId: 7105,
+        number: '5',
+        weight: 4,
+        text: 'Plants make food by a process called ______.',
+        inputHint: 'fill_blank',
+        maxChars: 200,
+      }),
+      question({
+        questionId: 7106,
+        number: '6',
+        weight: 5,
+        text: 'Discuss the importance of the cell membrane.',
+        inputHint: 'long_text',
+      }),
+    ],
+    media: [],
+  };
+
+  return [physics, maths, biology, history, types];
 }
 
 export class MockExamApi implements ExamApi {

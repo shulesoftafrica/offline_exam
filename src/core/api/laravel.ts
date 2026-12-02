@@ -3,6 +3,7 @@ import type {
   ExamListItem,
   ExamMeta,
   MediaRef,
+  MatchingSpec,
   Question,
   QuestionInputHint,
   ServerAttempt,
@@ -516,17 +517,40 @@ function toQuestion(raw: Json): Question {
     options: optionsRaw.map((o) => ({
       optionId: num(o['option_id'] ?? o['id']),
       text: str(o['text'] ?? o['answer']),
+      ...(typeof o['key'] === 'string' && o['key'] !== '' ? { key: o['key'] } : {}),
     })),
     maxChars: raw['max_chars'] == null ? null : num(raw['max_chars']),
     groupRef: nullableStr(raw['group_ref']),
     partLabel: nullableStr(raw['part_label']),
     inputHint: toInputHint(raw['input_hint']),
+    matching: toMatching(raw['matching']),
   };
 }
 
+const INPUT_HINTS: readonly string[] = [
+  'boolean',
+  'short_text',
+  'long_text',
+  'fill_blank',
+  'multiple_choice',
+  'matching',
+];
+
 function toInputHint(raw: unknown): QuestionInputHint | null {
   const hint = typeof raw === 'string' ? raw : '';
-  return hint === 'boolean' || hint === 'short_text' || hint === 'long_text' ? hint : null;
+  return INPUT_HINTS.includes(hint) ? (hint as QuestionInputHint) : null;
+}
+
+function toMatching(raw: unknown): MatchingSpec | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const body = raw as Json;
+  const list = (value: unknown): { key: string; text: string }[] =>
+    Array.isArray(value)
+      ? (value as Json[]).map((e) => ({ key: str(e['key']), text: str(e['text']) }))
+      : [];
+  const items = list(body['items']);
+  const choices = list(body['choices']);
+  return items.length > 0 && choices.length > 0 ? { items, choices } : null;
 }
 
 function toMediaRef(raw: Json): MediaRef {

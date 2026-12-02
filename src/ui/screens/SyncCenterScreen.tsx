@@ -2,8 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { AttemptRecord, OutboxItem, SyncSummary } from '../../types';
 import type { StorageEstimate } from '../../core/storage/db';
-import type { StorageBackend } from '../../core/storage/files';
-import { config } from '../../core/config';
 import { formatBytes, formatDateTime } from '../../core/util/clock';
 import { useConnectivity, useSyncProgress } from '../hooks/useConnectivity';
 import { useService } from '../hooks/useService';
@@ -19,6 +17,19 @@ import { Banner, NetPill, ProgressBar, Spinner, SyncBadge } from '../components/
  */
 type Row = AttemptRecord & { sync: SyncSummary; studentName: string | null; examTitle: string | null };
 
+const OUTBOX_WHAT: Record<OutboxItem['type'], string> = {
+  submission: 'Answers',
+  attachment: 'Attached file',
+  finalize: 'Final confirmation',
+};
+
+const OUTBOX_STATUS: Record<OutboxItem['status'], string> = {
+  queued: 'Waiting',
+  uploading: 'Sending…',
+  synced: 'Sent',
+  needs_attention: 'Needs attention',
+};
+
 export function SyncCenterScreen(): JSX.Element {
   const service = useService();
   const navigate = useNavigate();
@@ -29,7 +40,6 @@ export function SyncCenterScreen(): JSX.Element {
   const [summary, setSummary] = useState<SyncSummary | null>(null);
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const [storage, setStorage] = useState<StorageEstimate | null>(null);
-  const [backend, setBackend] = useState<StorageBackend | null>(null);
   const [deviceId, setDeviceId] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -39,7 +49,6 @@ export function SyncCenterScreen(): JSX.Element {
     setRows(status.attempts);
     setSummary(status.summary);
     setStorage(status.storage);
-    setBackend(status.backend);
     setDeviceId(status.deviceId);
     setOutbox(await service.outbox.all());
   }, [service]);
@@ -85,6 +94,12 @@ export function SyncCenterScreen(): JSX.Element {
     URL.revokeObjectURL(url);
   }, [deviceId, service]);
 
+  const rowByAttempt = new Map(rows.map((row) => [row.attemptKey, row]));
+  const outboxCounts = {
+    waiting: outbox.filter((i) => i.status === 'queued' || i.status === 'uploading').length,
+    synced: outbox.filter((i) => i.status === 'synced').length,
+    problems: outbox.filter((i) => i.status === 'needs_attention').length,
+  };
   const pending = rows.filter((row) => row.status !== 'synced' && row.submittedAt !== null);
 
   return (
@@ -206,10 +221,6 @@ export function SyncCenterScreen(): JSX.Element {
                     </td>
                     <td>
                       {row.examTitle ?? `#${row.examId}`}
-                      <br />
-                      <span className="muted" style={{ fontSize: '0.8rem' }}>
-                        attempt {row.attemptId}
-                      </span>
                     </td>
                     <td>{row.status.replace(/_/g, ' ')}</td>
                     <td>
@@ -238,68 +249,62 @@ export function SyncCenterScreen(): JSX.Element {
       <section className="stack tight">
         <h2>Queue</h2>
         {outbox.length === 0 ? (
-          <p className="muted">The queue is empty.</p>
+          <p className="muted">Nothing is waiting to be sent.</p>
         ) : (
-          <div className="card table-wrap">
-            <table className="data">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>What</th>
-                  <th>Attempt</th>
-                  <th>Status</th>
-                  <th>Tries</th>
-                  <th>Next try</th>
-                  <th>Last error</th>
-                </tr>
-              </thead>
-              <tbody>
-                {outbox.map((item) => (
-                  <tr key={item.id ?? item.idempotencyKey}>
-                    <td>{item.id}</td>
-                    <td>{item.type}</td>
-                    <td className="mono" style={{ fontSize: '0.8rem' }}>
-                      {item.attemptId}
-                    </td>
-                    <td>{item.status.replace(/_/g, ' ')}</td>
-                    <td>{item.attempts}</td>
-                    <td>
-                      {item.status === 'queued' && item.nextAttemptAt > Date.now()
-                        ? formatDateTime(item.nextAttemptAt)
-                        : '—'}
-                    </td>
-                    <td>
-                      {item.lastHttpStatus ? `HTTP ${item.lastHttpStatus} · ` : ''}
-                      {item.lastError ?? '—'}
-                    </td>
+          <>
+            <p className="muted">
+              {outboxCounts.waiting} waiting · {outboxCounts.synced} sent · {outboxCounts.problems} need
+              attention
+            </p>
+            <div className="card table-wrap">
+              <table className="data">
+                <thead>
+                  <tr>
+                    <th>Student</th>
+                    <th>Exam</th>
+                    <th>What</th>
+                    <th>Status</th>
+                    <th>Next try</th>
+                    <th>Problem</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {outbox.map((item) => {
+                    const row = rowByAttempt.get(item.attemptKey);
+                    return (
+                      <tr key={item.id ?? item.idempotencyKey}>
+                        <td>{row?.studentName ?? `#${item.studentId}`}</td>
+                        <td>{row?.examTitle ?? `#${item.examId}`}</td>
+                        <td>{OUTBOX_WHAT[item.type]}</td>
+                        <td>{OUTBOX_STATUS[item.status]}</td>
+                        <td>
+                          {item.status === 'queued' && item.nextAttemptAt > Date.now()
+                            ? formatDateTime(item.nextAttemptAt)
+                            : '—'}
+                        </td>
+                        <td>{item.lastError ?? '—'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
 
       <section className="card stack tight">
         <h2>This machine</h2>
         <dl className="kv">
-          <dt>Machine id</dt>
-          <dd className="mono">{deviceId}</dd>
-          <dt>File storage</dt>
-          <dd>{backend === 'opfs' ? 'OPFS (fast, outside the database)' : 'IndexedDB blobs (fallback)'}</dd>
-          <dt>Storage used</dt>
-          <dd>
-            {storage ? `${formatBytes(storage.usageBytes)} of ${formatBytes(storage.quotaBytes)}` : '—'}
-            {storage?.persisted ? ' · protected from automatic clearing' : ' · not protected'}
-          </dd>
-          <dt>Backend</dt>
-          <dd className="mono">
-            {config.apiDriver} · {config.apiBaseUrl}
-          </dd>
-          <dt>Last sync run</dt>
+          <dt>Last sync</dt>
           <dd>{progress.lastRunAt ? formatDateTime(progress.lastRunAt) : 'not yet'}</dd>
-          <dt>Last connectivity check</dt>
-          <dd>{net.lastProbeAt ? formatDateTime(net.lastProbeAt) : 'not yet'}</dd>
+          <dt>Internet</dt>
+          <dd>
+            {net.reachability === 'online' ? 'Connected' : net.reachability === 'offline' ? 'Not connected' : 'Checking…'}
+            {net.lastProbeAt ? ` · checked ${formatDateTime(net.lastProbeAt)}` : ''}
+          </dd>
+          <dt>Space used for exams</dt>
+          <dd>{storage ? `${formatBytes(storage.usageBytes)} of ${formatBytes(storage.quotaBytes)}` : '—'}</dd>
         </dl>
         {storage && !storage.persisted ? (
           <Banner tone="warn" title="This browser has not granted persistent storage.">

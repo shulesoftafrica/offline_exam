@@ -39,7 +39,17 @@ export function ExamRunnerScreen({ session }: { session: SessionRecord }): JSX.E
   const [answers, setAnswers] = useState<Map<number, AnswerRecord>>(new Map());
   const [files, setFiles] = useState<StoredFileMeta[]>([]);
   const [index, setIndex] = useState(0);
-  const [flagged, setFlagged] = useState<Set<number>>(new Set());
+  // "Mark to come back" leaves the exam for the list, so the marks are kept for the session
+  // (not the exam record: they are a convenience, never part of the answer).
+  const flagKey = `exam-flags:${session.student.studentId}:${examId}`;
+  const [flagged] = useState<Set<number>>(() => {
+    try {
+      const saved: unknown = JSON.parse(sessionStorage.getItem(flagKey) ?? '[]');
+      return new Set(Array.isArray(saved) ? saved.filter((v): v is number => typeof v === 'number') : []);
+    } catch {
+      return new Set();
+    }
+  });
   const [confirming, setConfirming] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -133,13 +143,14 @@ export function ExamRunnerScreen({ session }: { session: SessionRecord }): JSX.E
   const answeredCount = flatQuestions.filter((q) => answeredIds.has(q.questionId)).length;
   const unanswered = flatQuestions.length - answeredCount;
 
-  function toggleFlag(questionId: number): void {
-    setFlagged((previous) => {
-      const next = new Set(previous);
-      if (next.has(questionId)) next.delete(questionId);
-      else next.add(questionId);
-      return next;
-    });
+  /** Marks the question and goes back to the exam list; the clock keeps running and "Continue exam" returns here. */
+  function markAndLeave(questionId: number): void {
+    try {
+      sessionStorage.setItem(flagKey, JSON.stringify([...new Set([...flagged, questionId])]));
+    } catch {
+      /* private window: the mark is lost, leaving still works */
+    }
+    navigate('/exams');
   }
 
   return (
@@ -241,7 +252,7 @@ export function ExamRunnerScreen({ session }: { session: SessionRecord }): JSX.E
             className="btn ghost"
             onClick={() => {
               const first = isQuestionGroup(current) ? current.parts[0] : current;
-              if (first) toggleFlag(first.questionId);
+              if (first) markAndLeave(first.questionId);
             }}
           >
             Mark to come back

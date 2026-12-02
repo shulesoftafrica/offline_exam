@@ -642,6 +642,18 @@ class OfflineExamController extends Controller
             $imageUrl = $this->imageUrl((string) ($row->attach ?? ''));
             $totalWeight += (float) $row->weight;
 
+            // AI-generated multiple choice and matching keep their whole answer key in ONE valid_answers row of JSON
+            // (see ExamGrader::structured). Only the options go out: never `correct`.
+            $structured = null;
+            if ($kind === ExamGrader::WRITTEN) {
+                foreach ($opts as $o) {
+                    if (ExamGrader::isRight($o) && ($structured = ExamGrader::structured($o['answer'])) !== null) {
+                        break;
+                    }
+                }
+            }
+            $hint = $this->inputHint((int) ($row->type ?? 0), $kind, $structured);
+
             $questions[] = [
                 'question_id' => (int) $row->id,
                 'number' => $hasGroups && !empty($row->part_label)
@@ -651,14 +663,20 @@ class OfflineExamController extends Controller
                 'text' => ExamGrader::plain($row->question),
                 'weight' => (int) $row->weight,
                 'image_url' => $imageUrl,
-                'max_chars' => $kind === ExamGrader::WRITTEN ? 4000 : null,
+                'max_chars' => $kind === ExamGrader::WRITTEN && $structured === null ? 4000 : null,
                 'group_ref' => $hasGroups ? ($row->group_ref ?: null) : null,
                 'part_label' => $hasGroups ? ($row->part_label ?: null) : null,
-                'input_hint' => $this->inputHint((int) ($row->type ?? 0), $kind),
+                'input_hint' => $hint,
                 // The answer key never leaves the server: only ids and texts go out.
                 'options' => $kind === ExamGrader::CHOICE
                     ? array_map(fn($o) => ['option_id' => $o['id'], 'text' => ExamGrader::plain($o['answer'])], $opts)
-                    : [],
+                    : ($structured && $structured['type'] === 'choice'
+                        // no row id exists for these; the answer is stored as the option's key ("B") in student_answer
+                        ? array_map(fn($o, $i) => ['option_id' => $i + 1, 'key' => $o['key'], 'text' => $o['text']], $structured['options'], array_keys($structured['options']))
+                        : []),
+                'matching' => $structured && $structured['type'] === 'matching'
+                    ? ['items' => $structured['items'], 'choices' => $structured['choices']]
+                    : null,
             ];
 
             if ($imageUrl) {
@@ -676,20 +694,26 @@ class OfflineExamController extends Controller
      * true/false, 5 short answer, 6 matching and 7 essay — the map is in
      * `AIController::$typeMapping`.
      *
-     * `ExamGrader::kind()` calls all of those `written`, because each stores one model answer
-     * in `valid_answers` and is marked by comparing text. That is left exactly as it is: this
-     * is only a hint about the input, so a true/false question gets True/False buttons
-     * instead of an empty box a student has to guess the wording for. Nothing here reveals
-     * the answer — both labels are sent for every one of them, and which is right stays in
-     * `valid_answers.status`, server-side.
+     * `ExamGrader::kind()` calls everything but a hand-made choice question `written`. That
+     * is left as it is: this is only a hint about the input. Two cases carry real structure,
+     * because the generator stores a multiple-choice or matching key as ONE JSON row
+     * (see `ExamGrader::structured()`): `multiple_choice` (options go out with their keys)
+     * and `matching` (items and choices go out). The student's answer is then the option's
+     * key, or a JSON map, as text, and `ExamGrader::grade()` marks it. Nothing here reveals
+     * the answer: `correct` is never sent, and for true/false both labels go out for every
+     * question.
      */
-    private function inputHint(int $type, string $kind): ?string
+    private function inputHint(int $type, string $kind, ?array $structured = null): ?string
     {
         if ($kind !== ExamGrader::WRITTEN) {
             return null;
         }
+        if ($structured !== null) {
+            return $structured['type'] === 'matching' ? 'matching' : 'multiple_choice';
+        }
 
         return match ($type) {
+            2 => 'fill_blank',
             4 => 'boolean',
             5 => 'short_text',
             7 => 'long_text',

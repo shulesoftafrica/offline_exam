@@ -163,16 +163,26 @@ are pinned to each other by a shared constant in `src/core/api/laravel.test.ts` 
 `input_hint` is only what the student **types into**, derived from `questions.type`, and is
 present on written questions alone:
 
-| `input_hint` | `questions.type` | What the student gets |
-|---|---|---|
-| `"boolean"` | 4 — true/false | True / False buttons; the word is stored as the answer text |
-| `"short_text"` | 5 — short answer | a two-line box |
-| `"long_text"` | 7 — essay | a twelve-line box |
-| `null` | anything else | the ordinary answer box |
+| `input_hint` | `questions.type` | What the student gets | Answer stored (`text`) |
+|---|---|---|---|
+| `"multiple_choice"` | 1 (AI-generated) | radio buttons from `options[]` (`key`, `text`) | the option's key, e.g. `"B"` |
+| `"fill_blank"` | 2 | a one-line box | what was typed |
+| `"boolean"` | 4 — true/false | True / False buttons | `"True"` / `"False"` |
+| `"short_text"` | 5 — short answer | a two-line box | what was typed |
+| `"matching"` | 6 | one drop-down per item, choices listed above (`matching`) | JSON map `{"1":"B","2":"C"}` |
+| `"long_text"` | 7 — essay | a twelve-line box | what was typed |
+| `null` | anything else | the ordinary answer box | what was typed |
 
-Nothing here reveals the answer: for a true/false question both labels are sent for every
-one of them, and which is right stays in `valid_answers.status`, server-side. A client that
-ignores `input_hint` still works — it shows a plain box, which is what happened before.
+A hand-made multiple-choice question (several `valid_answers` rows) is `kind: "choice"` with
+`option_id`s, as before. The AI generator instead stores a multiple-choice or matching key as
+**one** `valid_answers` row of JSON (`{"options":…,"correct":…}`); `ExamGrader::kind()` calls
+that `written`, so the bundle reads the JSON (`ExamGrader::structured()`) and sends the
+options for `multiple_choice` (`option_id` is just the position — the key is what is
+stored) or, for `matching`, `"matching": {"items": [{"key":"1","text":"Heart"}],
+"choices": [{"key":"A","text":"Pumping blood"}]}`. `ExamGrader::grade()` marks both: a
+multiple-choice answer by key (or the option's own text), a matching answer with an equal
+share of the weight per correct pair. Unknown hints fall back to the plain box. Nothing here reveals an answer: `correct` and
+`valid_answers.status` never leave the server.
 
 ### `POST /api/student/attempts/{attemptId}/submission`  (stage 0)
 Header: `Idempotency-Key: attempt:{attempt_id}:{submission_uuid}`

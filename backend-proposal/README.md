@@ -139,6 +139,15 @@ wants "True", "T" or "yes". The bundle now carries an `input_hint` per question 
 renders True/False buttons for type 4. The answer key is not exposed: both labels go out for
 every true/false question and `valid_answers.status` stays on the server.
 
+**3. Multiple-choice and matching questions from the AI generator were shown as empty text
+boxes, and could never be marked.** `AIController::insert_to_db` stores their whole answer key as
+ONE `valid_answers` row of JSON, so `ExamGrader::kind()` (which wants two or more rows) called
+them `written`, and the model answer was raw JSON no student text could equal. Fixed in
+`ExamGrader::structured()` / `grade()` (copy in `services/ExamGrader.php`; test in
+`tests/ExamGraderStructuredTest.php`) and in the bundle: new `input_hint` values
+`multiple_choice`, `matching` and `fill_blank`, with options / a `matching` spec sent and the
+key withheld. No schema change; parent-app marking benefits from the same grader fix.
+
 ## The one schema change
 
 Nine nullable/defaulted columns on `shulesoft.minor_exam_attempts` (`mode`,

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import type { SessionRecord } from '../../types';
 import { ApiError } from '../../core/api/types';
 import { config } from '../../core/config';
@@ -29,12 +29,6 @@ export function LoginScreen({
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [cached, setCached] = useState<SessionRecord[]>([]);
-
-  useEffect(() => {
-    void service.sessions.all().then(setCached);
-  }, [service]);
-
   const offline = net.reachability === 'offline';
 
   async function submit(event: React.FormEvent): Promise<void> {
@@ -61,13 +55,6 @@ export function LoginScreen({
     } finally {
       setBusy(false);
     }
-  }
-
-  async function resume(session: SessionRecord): Promise<void> {
-    setBusy(true);
-    const resumed = await service.resumeOffline(session.student.username);
-    setBusy(false);
-    if (resumed) onSignedIn(resumed);
   }
 
   return (
@@ -140,35 +127,6 @@ export function LoginScreen({
           </button>
         </form>
       </div>
-
-      {cached.length > 0 ? (
-        <div className="card quiet stack tight">
-          <h2>Signed in earlier on this computer</h2>
-          <p className="muted">
-            Tap your name to continue an exam that is still on this computer. You will still
-            need your password the next time the internet is on.
-          </p>
-          {cached.map((session) => (
-            <div className="row between" key={session.scopeKey}>
-              <span>
-                <strong>{session.student.name}</strong>
-                <br />
-                <span className="muted" style={{ fontSize: '0.9rem' }}>
-                  {session.student.username} · {session.student.schoolName || session.student.schemaName}
-                </span>
-              </span>
-              <button
-                type="button"
-                className="btn secondary"
-                disabled={busy}
-                onClick={() => void resume(session)}
-              >
-                Continue
-              </button>
-            </div>
-          ))}
-        </div>
-      ) : null}
 
       {config.apiDriver === 'mock' ? (
         <Banner tone="info" title="Demo mode.">

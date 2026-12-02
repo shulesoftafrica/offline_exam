@@ -3,6 +3,7 @@ import type {
   AnswerRecord,
   AttachmentRules,
   AttemptKey,
+  MatchingSpec,
   Question,
   QuestionGroup,
   StoredFileMeta,
@@ -15,7 +16,7 @@ import { Banner } from './common';
 /**
  * Rendering and answering one question.
  *
- * Three real question types from the backend (`choice`, `written`, `upload`) plus
+ * Three real question kinds from the backend (`choice`, `written`, `upload`) plus
  * `structured`, which is a group of sibling questions shown together with lettered parts —
  * each part still saves against its own `question_id`.
  *
@@ -109,18 +110,8 @@ function SingleQuestion({
         />
       ) : null}
 
-      {question.kind === 'written' && question.inputHint === 'boolean' ? (
-        <BooleanInput
-          attemptKey={attemptKey}
-          question={question}
-          answer={answer}
-          locked={locked}
-          onAnswerChanged={onAnswerChanged}
-        />
-      ) : null}
-
-      {question.kind === 'written' && question.inputHint !== 'boolean' ? (
-        <WrittenInput
+      {question.kind === 'written' ? (
+        <WrittenDispatch
           attemptKey={attemptKey}
           question={question}
           answer={answer}
@@ -204,30 +195,67 @@ function ChoiceInput({
   );
 }
 
-// ── True / False ────────────────────────────────────────────────────────────
+// ── Written questions: which input ─────────────────────────────────────────
 
-/**
- * A true/false question (`questions.type = 4`) is marked as a written answer by the
- * backend — one model answer in `valid_answers`, compared as text — so this stores the
- * word, not an option id. The two buttons exist because a student should not have to guess
- * whether the marker wants "True", "T" or "yes", and because tapping is faster and less
- * error-prone than typing on a shared lab keyboard.
- */
-const BOOLEAN_CHOICES = ['True', 'False'] as const;
-
-function BooleanInput({
-  attemptKey,
-  question,
-  answer,
-  locked,
-  onAnswerChanged,
-}: {
+interface TextInputProps {
   attemptKey: AttemptKey;
   question: Question;
   answer: AnswerRecord | null;
   locked: boolean;
   onAnswerChanged: () => void;
-}): JSX.Element {
+}
+
+/**
+ * Every written-kind question is stored as text, but not every one is typed:
+ *  - true/false and AI-generated multiple choice are picked (the word, or the option's key);
+ *  - matching is a set of drop-downs stored as a JSON map;
+ *  - fill-in-the-blank, short answer, essay and the rest are typed.
+ * The server decides which through `inputHint`; a hint this build does not know falls back
+ * to the plain box, which is always safe.
+ */
+function WrittenDispatch(props: TextInputProps): JSX.Element {
+  const { question } = props;
+  if (question.inputHint === 'boolean') {
+    return <TextChoiceInput {...props} choices={BOOLEAN_CHOICES} />;
+  }
+  if (question.inputHint === 'multiple_choice' && question.options.length > 0) {
+    return (
+      <TextChoiceInput
+        {...props}
+        choices={question.options.map((o) => ({
+          value: o.key ?? String(o.optionId),
+          label: o.key ? `${o.key}. ${o.text}` : o.text,
+        }))}
+      />
+    );
+  }
+  if (question.inputHint === 'matching' && question.matching) {
+    return <MatchingInput {...props} spec={question.matching} />;
+  }
+  return <WrittenInput {...props} />;
+}
+
+// ── Pick one, stored as text (true/false, multiple choice from the AI generator) ──
+
+/**
+ * True/false (`questions.type = 4`) and AI-generated multiple choice are marked by the
+ * backend as written answers — the model answer is text, not an option row — so this
+ * stores the word or the option's key ("True", "B"), not an option id. The server compares
+ * it with `ExamGrader`, accepting the key or the option's own text.
+ */
+const BOOLEAN_CHOICES = [
+  { value: 'True', label: 'True' },
+  { value: 'False', label: 'False' },
+];
+
+function TextChoiceInput({
+  attemptKey,
+  question,
+  answer,
+  locked,
+  onAnswerChanged,
+  choices,
+}: TextInputProps & { choices: { value: string; label: string }[] }): JSX.Element {
   const service = useService();
   const [saving, setSaving] = useState(false);
   const selected = (answer?.text ?? '').trim().toLowerCase();
@@ -249,17 +277,17 @@ function BooleanInput({
         role="radiogroup"
         aria-label={`Answer for question ${question.number}`}
       >
-        {BOOLEAN_CHOICES.map((choice) => (
-          <label className="option" key={choice}>
+        {choices.map((choice) => (
+          <label className="option" key={choice.value}>
             <input
               type="radio"
               name={`q-${question.questionId}`}
-              value={choice}
-              checked={selected === choice.toLowerCase()}
+              value={choice.value}
+              checked={selected === choice.value.toLowerCase()}
               disabled={locked}
-              onChange={() => void choose(choice)}
+              onChange={() => void choose(choice.value)}
             />
-            <span>{choice}</span>
+            <span>{choice.label}</span>
           </label>
         ))}
       </div>
@@ -272,6 +300,119 @@ function BooleanInput({
             Clear my answer
           </button>
         ) : null}
+      </div>
+    </>
+  );
+}
+
+// ── Matching ────────────────────────────────────────────────────────────────
+
+/** `{"1":"B","2":"A"}` — unanswered items are left out, so a half-done answer still saves. */
+export function parseMatching(text: string | null | undefined): Record<string, string> {
+  if (!text) return {};
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === 'string' && v !== '') out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function serializeMatching(map: Record<string, string>): string {
+  const keys = Object.keys(map).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  if (keys.length === 0) return '';
+  return JSON.stringify(Object.fromEntries(keys.map((k) => [k, map[k]])));
+}
+
+function MatchingInput({
+  attemptKey,
+  question,
+  answer,
+  locked,
+  onAnswerChanged,
+  spec,
+}: TextInputProps & { spec: MatchingSpec }): JSX.Element {
+  const service = useService();
+  const [saving, setSaving] = useState(false);
+  const current = useMemo(() => parseMatching(answer?.text), [answer?.text]);
+  const done = Object.keys(current).length;
+
+  const pick = useCallback(
+    async (itemKey: string, choiceKey: string) => {
+      const next = { ...current };
+      if (choiceKey === '') delete next[itemKey];
+      else next[itemKey] = choiceKey;
+      setSaving(true);
+      await service.saveText(attemptKey, question.questionId, serializeMatching(next));
+      setSaving(false);
+      onAnswerChanged();
+    },
+    [attemptKey, current, onAnswerChanged, question.questionId, service],
+  );
+
+  return (
+    <>
+      <div className="matching" role="group" aria-label={`Matching for question ${question.number}`}>
+        <div className="matching-head" aria-hidden="true">
+          <span>Column A</span>
+          <span>Your answer</span>
+          <span>Column B</span>
+        </div>
+        {Array.from({ length: Math.max(spec.items.length, spec.choices.length) }, (_, i) => {
+          const item = spec.items[i];
+          const choice = spec.choices[i];
+          return (
+            <div className="matching-row" key={i}>
+              <div className="matching-cell a">
+                {item ? (
+                  <label htmlFor={`q-${question.questionId}-${item.key}`}>
+                    <strong>{item.key}.</strong> {item.text}
+                  </label>
+                ) : null}
+              </div>
+              <div className="matching-cell mid">
+                {item ? (
+                  <select
+                    id={`q-${question.questionId}-${item.key}`}
+                    aria-label={`Answer for ${item.key}`}
+                    className={current[item.key] ? 'filled' : ''}
+                    value={current[item.key] ?? ''}
+                    disabled={locked}
+                    onChange={(event) => void pick(item.key, event.target.value)}
+                  >
+                    <option value="">—</option>
+                    {spec.choices.map((c) => (
+                      <option key={c.key} value={c.key}>
+                        {c.key}
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
+              </div>
+              <div className="matching-cell b">
+                {choice ? (
+                  <span>
+                    <strong>{choice.key}.</strong> {choice.text}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="row">
+        <span className={`autosave ${done > 0 && !saving ? 'saved' : ''}`}>
+          {saving
+            ? 'Saving…'
+            : done > 0
+              ? `${done} of ${spec.items.length} matched · saved on this computer`
+              : 'Not answered yet'}
+        </span>
       </div>
     </>
   );
@@ -323,7 +464,15 @@ function WrittenInput({
           id={`q-${question.questionId}`}
           value={text}
           maxLength={maxChars}
-          rows={question.inputHint === 'short_text' ? 2 : question.inputHint === 'long_text' ? 12 : 6}
+          rows={
+            question.inputHint === 'fill_blank'
+              ? 1
+              : question.inputHint === 'short_text'
+                ? 2
+                : question.inputHint === 'long_text'
+                  ? 12
+                  : 6
+          }
           disabled={locked}
           spellCheck={false}
           placeholder={locked ? '' : 'Type your answer here…'}

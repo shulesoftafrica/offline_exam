@@ -44,15 +44,34 @@ export type QuestionKind = 'choice' | 'written' | 'upload' | 'structured';
 export interface QuestionOption {
   optionId: number;
   text: string;
+  /**
+   * Set on options the server has no row id for (AI-generated multiple choice keeps its
+   * options inside one JSON answer). The answer is then stored as this key ("B"), as text.
+   */
+  key?: string;
+}
+
+/** A matching question: each item is paired with one of the lettered choices. */
+export interface MatchingSpec {
+  items: { key: string; text: string }[];
+  choices: { key: string; text: string }[];
 }
 
 /**
  * How a written answer should be typed in. The server derives it from `questions.type`
- * (4 = true/false, 5 = short answer, 7 = essay — the map lives in `AIController`), and it
- * changes the input the student gets, never how the answer is marked: all of these are
- * `kind: 'written'` and go through `ExamGrader`'s written path exactly as before.
+ * (1 = multiple choice, 2 = fill in the blank, 4 = true/false, 5 = short answer,
+ * 6 = matching, 7 = essay — the map lives in `AIController`), and it changes the input the
+ * student gets, never how the answer is marked: all of these are `kind: 'written'`, and the
+ * answer is stored as text (`multiple_choice` as the option key, `matching` as a JSON map
+ * `{"1":"B","2":"A"}`).
  */
-export type QuestionInputHint = 'boolean' | 'short_text' | 'long_text';
+export type QuestionInputHint =
+  | 'boolean'
+  | 'short_text'
+  | 'long_text'
+  | 'fill_blank'
+  | 'multiple_choice'
+  | 'matching';
 
 export interface Question {
   questionId: number;
@@ -71,6 +90,8 @@ export interface Question {
   partLabel: string | null;
   /** Written questions only: which input to show. `null` is a plain answer box. */
   inputHint: QuestionInputHint | null;
+  /** Present when `inputHint` is `matching`. Optional: bundles cached before it existed lack it. */
+  matching?: MatchingSpec | null;
 }
 
 /** A structured question is a run of sibling questions grouped for display only. */

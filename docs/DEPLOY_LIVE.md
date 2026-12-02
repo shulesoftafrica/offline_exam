@@ -10,7 +10,7 @@ and the one setting that still needs somebody with a Cloudflare login.
 | The app | `https://exam.shulesoft.africa` — the static build of this repository |
 | The API | `https://ai.shulesoft.africa/api` — the Laravel app, the host the parent experience apps already call |
 | Server | `hz-hel1`, `65.108.7.225`, nginx + php8.4-fpm, behind Cloudflare |
-| App root | `/usr/share/nginx/html/exam_shulesoft` (owned `www-data`) |
+| App root | `/usr/share/nginx/html/offline_exams/dist` — what nginx serves (`root` in the vhost), inside a git clone of `main` at `/usr/share/nginx/html/offline_exams`. `dist/` is git-ignored there. `/usr/share/nginx/html/exam_shulesoft` is an old, unused folder: updating it changes nothing. |
 | API root | `/usr/share/nginx/html/shulesoft_staging`, branch `ai_upgrades` |
 | vhost | `/etc/nginx/conf.d/exam.shulesoft.africa.conf` |
 | TLS | `/etc/ssl/hz/cloudflare-origin.crt`, a Cloudflare origin certificate covering `*.shulesoft.africa` |
@@ -44,28 +44,61 @@ curl -s -o /dev/null -D - https://exam.shulesoft.africa/sw.js | findstr /i cache
 
 ## Updating the app
 
-```powershell
-cd C:\xampp\htdocs\offline_exams; Move-Item .env.production.local .env.production.local.off; npm run build; Move-Item .env.production.local.off .env.production.local
+The server has no Node, so it cannot build. The build is made on a dev machine, pushed to a
+`deploy` branch of this repository (built files only, no source), and unpacked into `dist/`
+on the server with plain git. No CI/CD.
+
+**1. Build, pointed at the live API.** Run from the repository on `main`, after pushing it:
+
+```bash
+npm run build
+grep -l "https://ai.shulesoft.africa/api" dist/assets/*.js
 ```
 
-The move is what makes the build point at the live API: `.env.production.local` is the
-git-ignored override that keeps local builds on XAMPP, and Vite gives it the last word.
-Check before uploading — this has to print the live host and nothing else:
+The `grep` must list the main bundle, and `grep -rho "http://localhost[^\"' ]*" dist/assets/*.js`
+must print nothing. A `.env.production.local` (git-ignored, used to keep local builds on XAMPP)
+overrides `.env.production`, so move it aside first if you have one.
 
-```powershell
-findstr /s /c:"https://ai.shulesoft.africa/api" dist\assets\*.js
+**2. Commit the build to `deploy`.** A throw-away worktree keeps your checkout untouched; the
+branch holds only the built files (without `*.map`) and a README:
+
+```bash
+git worktree add --detach /tmp/deploy_wt HEAD && cd /tmp/deploy_wt
+git checkout -q deploy 2>/dev/null || git checkout -q --orphan deploy
+git rm -rqf . ; rsync -a --exclude='*.map' /path/to/repo/dist/ ./
+printf 'Built output of the exam PWA, pointed at https://ai.shulesoft.africa/api.\nDeployed by git on the server. Do not edit here.\n' > README.md
+git add -A && git commit -m "Deploy build of main@$(git -C /path/to/repo rev-parse --short HEAD)"
+git push origin deploy
+cd - && git worktree remove --force /tmp/deploy_wt
 ```
 
-Then upload. A single tar stream, because `scp -r` of the whole tree was reset mid-transfer
-on this link and left a half-populated directory:
+(`deploy` is a normal branch with its own history; the first time, `--orphan` creates it.)
 
-```powershell
-tar -czf - -C dist --exclude=*.map . | ssh -i ~/.ssh/shulesoft_staging root@65.108.7.225 "tar -xzf - -C /usr/share/nginx/html/exam_shulesoft && chown -R www-data:www-data /usr/share/nginx/html/exam_shulesoft"
+**3. Pull on the server.** Keep `main` current, back up `dist`, then unpack the build over it:
+
+```bash
+ssh root@65.108.7.225
+cd /usr/share/nginx/html/offline_exams
+git pull --ff-only origin main
+cp -a dist /root/exam_dist.bak-$(date +%Y%m%d)
+git fetch origin deploy
+git archive FETCH_HEAD | tar -x -C dist --exclude=README.md
+chown -R www-data:www-data dist
 ```
 
-Uploading over the top is right: `index.html` is replaced, the new hashed assets land beside
-the old ones, and a machine mid-exam keeps running from its own precache until the worker
-offers the update. No nginx reload is needed — nothing about the server changed.
+The repository is public, so `https://github.com/shulesoftafrica/offline_exam.git` needs no key
+on the server. Unpacking over the top is right: `index.html` is replaced, the new hashed
+assets land beside the old ones, and a machine mid-exam keeps running from its own precache
+until the worker offers the update. No nginx reload is needed.
+
+**4. Check it.** The page must name the new bundle, and the worker must be reachable:
+
+```bash
+curl -s https://exam.shulesoft.africa/ | grep -o "assets/index-[A-Za-z0-9_-]*.js"
+curl -s -o /dev/null -w "%{http_code}\n" https://exam.shulesoft.africa/sw.js
+```
+
+To roll back, copy the backup in `/root/exam_dist.bak-<date>` over `dist/` and `chown` it again.
 
 ## Updating the API
 

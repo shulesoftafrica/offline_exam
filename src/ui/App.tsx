@@ -5,6 +5,7 @@ import {
   BrowserRouter as Router,
   Routes,
   useLocation,
+  useMatch,
   useNavigate,
 } from 'react-router-dom';
 import type { SessionRecord } from '../types';
@@ -120,6 +121,11 @@ function Header({
   const net = useConnectivity();
   const progress = useSyncProgress();
   const navigate = useNavigate();
+  // Sign out and Sync are hidden only on the question screen itself, where a stray tap
+  // could walk a student out of a running exam. `examInProgress` is machine-wide (any
+  // student's unfinished attempt, however old), so using it here hid Sign out on every
+  // screen for everybody until that attempt was closed.
+  const sittingExam = useMatch('/exam/:examId/run') !== null;
 
   return (
     <header className="app-header">
@@ -132,7 +138,7 @@ function Header({
       {progress.summary.total > 0 ? <SyncBadge summary={progress.summary} /> : null}
       {session ? (
         <>
-          {!examInProgress ? (
+          {!sittingExam ? (
             <button type="button" className="btn ghost small" onClick={() => navigate('/sync')}>
               Sync
             </button>
@@ -140,7 +146,7 @@ function Header({
           <span className="muted" style={{ fontSize: '0.9rem' }}>
             {session.student.name}
           </span>
-          {!examInProgress ? (
+          {!sittingExam ? (
             <button type="button" className="btn secondary small" onClick={() => void onSignOut()}>
               Sign out
             </button>
